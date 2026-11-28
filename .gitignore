@@ -3,6 +3,10 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 .kotlin
+data/
+*.corrupted
+.idea/
+
 
 ### IntelliJ IDEA ###
 .idea/modules.xml
