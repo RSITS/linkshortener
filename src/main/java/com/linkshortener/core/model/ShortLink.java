@@ -36,7 +36,7 @@ public class ShortLink {
     }
 
     public boolean isLimitReached() {
-        return clickCount >= maxClicks;
+        return maxClicks > 0 && clickCount >= maxClicks;
     }
 
     public boolean isAvailable(long nowMillis) {
