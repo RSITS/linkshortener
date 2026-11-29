@@ -29,4 +29,8 @@ public class UserService {
         userRepository.save(state);
         return uuid;
     }
+
+    public UUID getCurrentUserUuid() {
+        return userRepository.load().getCurrentUserUuid();
+    }
 }

@@ -13,28 +13,27 @@ import java.util.UUID;
 import java.util.function.LongSupplier;
 
 public class LinkService {
-
-    private static final int MAX_CODE_ATTEMPTS = 100;
-
     private final LinkRepository linkRepository;
     private final UserService userService;
     private final ShortCodeGenerator codeGenerator;
     private final LinkSettings settings;
     private final LongSupplier nowMillis;
     private final BrowserOpener browserOpener;
+    private final NotificationService notificationService;
 
     public LinkService(LinkRepository linkRepository, UserService userService,
                        ShortCodeGenerator codeGenerator, LinkSettings settings,
-                       LongSupplier nowMillis, BrowserOpener browserOpener) {
+                       LongSupplier nowMillis, BrowserOpener browserOpener,
+                       NotificationService notificationService) {
         this.linkRepository = linkRepository;
         this.userService = userService;
         this.codeGenerator = codeGenerator;
         this.settings = settings;
         this.nowMillis = nowMillis;
         this.browserOpener = browserOpener;
+        this.notificationService = notificationService;
     }
 
-    /** Создать короткую ссылку. maxClicks = null означает "взять лимит из настроек". */
     public ShortLink create(String rawUrl, Integer maxClicks) {
         String url = UrlValidator.validate(rawUrl, settings.maxUrlLength());
         int limit = maxClicks != null ? maxClicks : settings.defaultMaxClicks();
@@ -52,15 +51,15 @@ public class LinkService {
         return link;
     }
 
-    /** Перейти по короткому коду: проверки, учёт перехода, открытие браузера. */
     public RedirectResult go(String code) {
         ShortLink link = linkRepository.findByCode(code)
                 .orElseThrow(() -> new LinkNotFoundException(code));
 
         long now = nowMillis.getAsLong();
         if (link.isExpired(now)) {
-            // Ленивая проверка TTL: протухшую ссылку удаляем сразу, не дожидаясь планировщика (М3)
-            linkRepository.deleteByCode(code);
+            if (linkRepository.deleteByCode(code)) {
+                notificationService.notifyExpired(link.getOwnerUuid(), code);
+            }
             throw new LinkUnavailableException("Срок действия ссылки истёк. Создайте новую ссылку.");
         }
         if (!link.isAvailable(now)) {
@@ -70,17 +69,20 @@ public class LinkService {
         link.registerClick();
         linkRepository.save(link);
         boolean opened = browserOpener.open(link.getOriginalUrl());
-        return new RedirectResult(link.getOriginalUrl(), opened, link.isLimitReached());
+        boolean limitJustReached = link.isLimitReached();
+        if (limitJustReached) {
+            notificationService.notifyLimitReached(link.getOwnerUuid(), code);
+        }
+        return new RedirectResult(link.getOriginalUrl(), opened, limitJustReached);
     }
 
-    /** Подбор свободного кода: занят -> увеличиваем nonce и генерируем заново. */
     private String generateFreeCode(String url, UUID owner, long now) {
-        for (int nonce = 0; nonce < MAX_CODE_ATTEMPTS; nonce++) {
+        for (int nonce = 0; nonce < 100; nonce++) {
             String candidate = codeGenerator.generate(url, owner, now, nonce);
             if (linkRepository.findByCode(candidate).isEmpty()) {
                 return candidate;
             }
         }
-        throw new IllegalStateException("Не удалось подобрать свободный код за " + MAX_CODE_ATTEMPTS + " попыток");
+        throw new IllegalStateException("Не удалось подобрать свободный код за " + 100 + " попыток");
     }
 }
