@@ -1,5 +1,6 @@
 package com.linkshortener.core.service;
 
+import com.linkshortener.core.exception.AccessDeniedException;
 import com.linkshortener.core.exception.LinkNotFoundException;
 import com.linkshortener.core.exception.LinkUnavailableException;
 import com.linkshortener.core.exception.ValidationException;
@@ -11,6 +12,7 @@ import com.linkshortener.core.port.BrowserOpener;
 import com.linkshortener.core.port.LinkRepository;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -94,8 +96,6 @@ class LinkServiceTest {
         assertNotEquals(code1, code2);
     }
 
-    // --- go ---
-
     @Test
     void goOpensBrowserAndCountsClick() {
         ShortLink link = service.create("https://example.com", null);
@@ -120,7 +120,7 @@ class LinkServiceTest {
 
         assertThrows(LinkUnavailableException.class, () -> service.go(link.getCode()));
         assertEquals(2, links.findByCode(link.getCode()).orElseThrow().getClickCount());
-        assertEquals(1, notifications.findByUser(owner).size()); // повторный отказ не плодит уведомлений
+        assertEquals(1, notifications.findByUser(owner).size());
     }
 
     @Test
@@ -172,5 +172,64 @@ class LinkServiceTest {
         service.go(link.getCode());
 
         assertTrue(notifications.findByUser(link.getOwnerUuid()).isEmpty());
+    }
+
+    @Test
+    void listReturnsOnlyOwnLinks() {
+        ShortLink first = service.create("https://first.example", null);
+        userService.createNewUser();
+        ShortLink second = service.create("https://second.example", null);
+
+        List<ShortLink> my = service.listMyLinks();
+        assertEquals(1, my.size());
+        assertEquals(second.getCode(), my.get(0).getCode());
+
+        userService.switchUser(first.getOwnerUuid());
+        List<ShortLink> firsts = service.listMyLinks();
+        assertEquals(1, firsts.size());
+        assertEquals(first.getCode(), firsts.get(0).getCode());
+    }
+
+    @Test
+    void foreignLinkInfoAndDeleteDenied() {
+        ShortLink link = service.create("https://example.com", null);
+        userService.createNewUser(); // теперь активен другой пользователь
+
+        assertThrows(AccessDeniedException.class, () -> service.info(link.getCode()));
+        assertThrows(AccessDeniedException.class, () -> service.delete(link.getCode()));
+        assertTrue(links.findByCode(link.getCode()).isPresent()); // чужая ссылка не тронута
+    }
+
+    @Test
+    void deleteOwnLinkRemovesIt() {
+        ShortLink link = service.create("https://example.com", null);
+
+        service.delete(link.getCode());
+
+        assertTrue(links.findByCode(link.getCode()).isEmpty());
+    }
+
+    @Test
+    void infoReturnsOwnLinkDetails() {
+        ShortLink link = service.create("https://example.com", 3);
+
+        ShortLink found = service.info(link.getCode());
+
+        assertEquals(link.getCode(), found.getCode());
+        assertEquals("https://example.com", found.getOriginalUrl());
+        assertEquals(3, found.getMaxClicks());
+    }
+
+    @Test
+    void infoOnExpiredLinkDeletesAndNotifies() {
+        ShortLink link = service.create("https://example.com", null);
+        UUID owner = link.getOwnerUuid();
+        now.set(START + 60_000L);
+
+        assertThrows(LinkUnavailableException.class, () -> service.info(link.getCode()));
+
+        assertTrue(links.findByCode(link.getCode()).isEmpty());
+        assertEquals(1, notifications.findByUser(owner).size());
+        assertEquals(NotificationType.EXPIRED, notifications.findByUser(owner).get(0).getType());
     }
 }

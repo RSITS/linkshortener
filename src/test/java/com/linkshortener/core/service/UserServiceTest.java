@@ -1,11 +1,14 @@
 package com.linkshortener.core.service;
 
+import com.linkshortener.core.exception.ValidationException;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class UserServiceTest {
 
@@ -32,5 +35,40 @@ class UserServiceTest {
 
         assertEquals(first, second);
         assertEquals(1, repo.load().getUsers().size());
+    }
+
+    @Test
+    void createNewUserSwitchesCurrent() {
+        MemoryUserRepository repo = new MemoryUserRepository();
+        UserService service = new UserService(repo, () -> 1000L);
+
+        UUID first = service.ensureCurrentUser();
+        UUID second = service.createNewUser();
+
+        assertNotEquals(first, second);
+        assertEquals(second, service.getCurrentUserUuid());
+        assertEquals(2, repo.load().getUsers().size());
+    }
+
+    @Test
+    void switchUserChangesCurrent() {
+        MemoryUserRepository repo = new MemoryUserRepository();
+        UserService service = new UserService(repo, () -> 1000L);
+
+        UUID first = service.ensureCurrentUser();
+        service.createNewUser();
+        service.switchUser(first);
+
+        assertEquals(first, service.getCurrentUserUuid());
+        assertEquals(2, repo.load().getUsers().size());
+    }
+
+    @Test
+    void switchToUnknownUserThrows() {
+        MemoryUserRepository repo = new MemoryUserRepository();
+        UserService service = new UserService(repo, () -> 1000L);
+        service.ensureCurrentUser();
+
+        assertThrows(ValidationException.class, () -> service.switchUser(UUID.randomUUID()));
     }
 }
