@@ -36,13 +36,6 @@
 ## Сборка и запуск
 
 ```bash
-mvn package
-java -jar target/url-shortener-cli-1.0-SNAPSHOT.jar
-```
-
-Или без упаковки:
-
-```bash
 mvn compile exec:java
 ```
 
